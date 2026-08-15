@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ChessLover — by Yash</title>
+
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/chessboard-js/1.0.0/chessboard-1.0.0.min.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+
+<style>
+  :root{
+    --wood-dark:#1c1712;
+    --wood:#241c15;
+    --panel:#2b221a;
+    --panel-line:#3d3225;
+    --cream:#eee3c8;
+    --cream-dim:#c9bda0;
+    --muted:#8a7c65;
+    --brass:#c9a24b;
+    --brass-bright:#e6c774;
+    --felt:#3c5c46;
+    --felt-light:#4e7359;
+    --danger:#b5563f;
+    --board-light:#eadfc4;
+    --board-dark:#5c7a5f;
+  }
+
+  *{box-sizing:border-box;}
+
+  body{
+    margin:0;
+    min-height:100vh;
+    background:
+      radial-gradient(ellipse at top, #2a2117 0%, var(--wood-dark) 60%),
+      var(--wood-dark);
+    color:var(--cream);
+    font-family:'Fraunces', Georgia, serif;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    padding:32px 16px 64px;
+  }
+
+  header{
+    text-align:center;
+    margin-bottom:8px;
+    max-width:640px;
+  }
+
+  .eyebrow{
+    font-family:'JetBrains Mono', monospace;
+    letter-spacing:0.28em;
+    text-transform:uppercase;
+    font-size:11px;
+    color:var(--brass);
+    margin:0 0 10px;
+  }
+
+  h1{
+    font-size:clamp(32px, 5vw, 48px);
+    font-weight:700;
+    margin:0 0 10px;
+    color:var(--cream);
+    letter-spacing:-0.01em;
+  }
+  h1 span{ color:var(--brass-bright); font-style:italic; font-weight:500; }
+
+  .sub{
+    color:var(--cream-dim);
+    font-size:15px;
+    line-height:1.6;
+    margin:0 auto;
+    max-width:480px;
+  }
+
+  .layout{
+    display:flex;
+    gap:28px;
+    align-items:flex-start;
+    flex-wrap:wrap;
+    justify-content:center;
+    margin-top:36px;
+    width:100%;
+    max-width:920px;
+  }
+
+  .board-wrap{
+    background:linear-gradient(160deg, #3a2c1c, #221a12);
+    padding:16px;
+    border-radius:6px;
+    box-shadow: 0 20px 50px -20px rgba(0,0,0,0.7), inset 0 0 0 1px rgba(201,162,75,0.25);
+    width:min(480px, 92vw);
+    flex-shrink:0;
+  }
+
+  #board{ width:100% !important; border-radius:2px; overflow:hidden; }
+
+  .side-panel{
+    width:320px;
+    max-width:92vw;
+    display:flex;
+    flex-direction:column;
+    gap:16px;
+  }
+
+  .card{
+    background:var(--panel);
+    border:1px solid var(--panel-line);
+    border-radius:8px;
+    padding:20px;
+  }
+
+  .card h2{
+    font-family:'JetBrains Mono', monospace;
+    text-transform:uppercase;
+    letter-spacing:0.14em;
+    font-size:12px;
+    color:var(--brass);
+    margin:0 0 14px;
+    font-weight:500;
+  }
+
+  .btn{
+    font-family:'JetBrains Mono', monospace;
+    font-size:13px;
+    letter-spacing:0.04em;
+    text-transform:uppercase;
+    background:var(--felt);
+    color:var(--cream);
+    border:1px solid var(--felt-light);
+    padding:12px 16px;
+    border-radius:5px;
+    cursor:pointer;
+    width:100%;
+    transition:background 0.15s, transform 0.1s;
+  }
+  .btn:hover{ background:var(--felt-light); }
+  .btn:active{ transform:scale(0.98); }
+  .btn:disabled{ opacity:0.4; cursor:not-allowed; }
+  .btn.secondary{
+    background:transparent;
+    border:1px solid var(--panel-line);
+    color:var(--cream-dim);
+  }
+  .btn.secondary:hover{ border-color:var(--brass); color:var(--brass-bright); background:transparent; }
+  .btn.gold{
+    background:var(--brass);
+    color:#241c15;
+    border:1px solid var(--brass-bright);
+    font-weight:700;
+  }
+  .btn.gold:hover{ background:var(--brass-bright); }
+
+  .link-row{
+    display:flex;
+    gap:8px;
+    margin-top:12px;
+  }
+  .link-row input{
+    flex:1;
+    min-width:0;
+    background:var(--wood);
+    border:1px solid var(--panel-line);
+    color:var(--cream-dim);
+    font-family:'JetBrains Mono', monospace;
+    font-size:12px;
+    padding:10px;
+    border-radius:5px;
+  }
+  .link-row .btn{ width:auto; padding:10px 14px; }
+
+  .status-line{
+    display:flex;
+    align-items:center;
+    gap:10px;
+    font-family:'JetBrains Mono', monospace;
+    font-size:13px;
+    color:var(--cream-dim);
+  }
+  .dot{
+    width:9px; height:9px; border-radius:50%;
+    background:var(--muted);
+    flex-shrink:0;
+  }
+  .dot.pulse{ background:var(--brass); animation:pulse 1.3s ease-in-out infinite; }
+  .dot.live{ background:#7fb069; }
+  .dot.dead{ background:var(--danger); }
+  @keyframes pulse{
+    0%,100%{ opacity:1; box-shadow:0 0 0 0 rgba(201,162,75,0.5); }
+    50%{ opacity:0.5; }
+  }
+
+  .game-status{
+    font-size:16px;
+    color:var(--cream);
+    margin-bottom:4px;
+  }
+  .game-status b{ color:var(--brass-bright); }
+
+  .meta-row{
+    display:flex;
+    justify-content:space-between;
+    font-family:'JetBrains Mono', monospace;
+    font-size:12px;
+    color:var(--muted);
+    border-top:1px solid var(--panel-line);
+    padding-top:12px;
+    margin-top:12px;
+  }
+  .meta-row span b{ color:var(--cream-dim); font-weight:500; }
+
+  .hidden{ display:none !important; }
+
+  #chatLog{
+    height:150px;
+    overflow-y:auto;
+    background:var(--wood);
+    border:1px solid var(--panel-line);
+    border-radius:5px;
+    padding:10px;
+    font-size:13px;
+    line-height:1.5;
+    margin-bottom:10px;
+    display:flex;
+    flex-direction:column;
+    gap:4px;
+  }
+  #chatLog .msg .who{ font-family:'JetBrains Mono', monospace; font-size:10px; text-transform:uppercase; letter-spacing:0.06em; color:var(--brass); margin-right:6px; }
+  #chatLog .msg.me .who{ color:var(--felt-light); }
+  .chat-row{ display:flex; gap:8px; }
+  .chat-row input{
+    flex:1;
+    background:var(--wood);
+    border:1px solid var(--panel-line);
+    color:var(--cream);
+    padding:10px;
+    border-radius:5px;
+    font-family:'Fraunces', serif;
+    font-size:14px;
+  }
+  .chat-row .btn{ width:auto; padding:10px 14px; }
+
+  footer{
+    margin-top:48px;
+    font-family:'JetBrains Mono', monospace;
+    font-size:11px;
+    letter-spacing:0.05em;
+    color:var(--muted);
+    text-align:center;
+    max-width:480px;
+  }
+  footer a{ color:var(--brass); text-decoration:none; }
+
+  ::-webkit-scrollbar{ width:8px; }
+  ::-webkit-scrollbar-thumb{ background:var(--panel-line); border-radius:4px; }
+</style>
+</head>
+<body>
+
+<header>
+  <p class="eyebrow">No server · No sign-up · No backend</p>
+  <h1>Chess<span>Lover</span></h1>
+  <p class="eyebrow" style="margin-top:-2px;">by Yash</p>
+  <p class="sub">A chessboard connected directly to your opponent's browser over WebRTC. Create a table, send the link, and play — nothing is stored anywhere in between.</p>
+</header>
+
+<div class="layout">
+
+  <div class="board-wrap">
+    <div id="board"></div>
+  </div>
+
+  <div class="side-panel">
+
+    <div class="card" id="startCard">
+      <h2>Table</h2>
+      <div id="hostView">
+        <button class="btn gold" id="createBtn">Open a table</button>
+        <div id="linkArea" class="hidden">
+          <p class="game-status" style="margin-top:14px;">Share this with your opponent:</p>
+          <div class="link-row">
+            <input type="text" id="linkInput" readonly>
+            <button class="btn secondary" id="copyBtn">Copy</button>
+          </div>
+        </div>
+      </div>
+      <div id="guestView" class="hidden">
+        <p class="game-status">You've been invited to a table.</p>
+        <button class="btn gold" id="joinBtn">Sit down &amp; play</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Status</h2>
+      <div class="status-line" style="margin-bottom:10px;">
+        <span class="dot" id="connDot"></span>
+        <span id="connText">Not connected</span>
+      </div>
+      <p class="game-status" id="turnText">Waiting for opponent…</p>
+      <div class="meta-row">
+        <span>You play <b id="colorText">—</b></span>
+        <span>Move <b id="moveCount">0</b></span>
+      </div>
+      <button class="btn secondary hidden" id="resignBtn" style="margin-top:14px;">Resign / New table</button>
+    </div>
+
+    <div class="card hidden" id="chatCard">
+      <h2>Table talk</h2>
+      <div id="chatLog"></div>
+      <div class="chat-row">
+        <input type="text" id="chatInput" placeholder="Say something…" maxlength="200">
+        <button class="btn secondary" id="chatSend">Send</button>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<footer>
+  Connections use a public PeerJS broker only to introduce two browsers — once linked, moves travel peer‑to‑peer and touch no server. Close the tab and the table is gone for good.
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/3.6.0/jquery.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chessboard-js/1.0.0/chessboard-1.0.0.min.js"></script>
+<script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+
+<script>
+(function(){
+  const game = new Chess();
+  let board = null;
+  let peer = null;
+  let conn = null;
+  let myColor = null;      // 'w' or 'b'
+  let moveNo = 0;
+
+  const params = new URLSearchParams(location.search);
+  const roomId = params.get('room');
+
+  const connDot = document.getElementById('connDot');
+  const connText = document.getElementById('connText');
+  const turnText = document.getElementById('turnText');
+  const colorText = document.getElementById('colorText');
+  const moveCount = document.getElementById('moveCount');
+  const resignBtn = document.getElementById('resignBtn');
+  const chatCard = document.getElementById('chatCard');
+  const chatLog = document.getElementById('chatLog');
+
+  function setDot(state){
+    connDot.className = 'dot ' + state;
+  }
+
+  function setConn(text, state){
+    connText.textContent = text;
+    setDot(state);
+  }
+
+  board = Chessboard('board', {
+    draggable:true,
+    position:'start',
+    pieceTheme:'https://chessboardjs.com/img/chesspieces/wikipedia/{piece}.png',
+    onDragStart, onDrop, onSnapEnd
+  });
+
+  function onDragStart(source, piece){
+    if (game.game_over()) return false;
+    if (!conn || !conn.open) return false;
+    if (!myColor) return false;
+    if (game.turn() !== myColor) return false;
+    if ((myColor === 'w' && piece.search(/^b/) !== -1) ||
+        (myColor === 'b' && piece.search(/^w/) !== -1)) return false;
+    return true;
+  }
+
+  function onDrop(source, target){
+    const move = game.move({ from: source, to: target, promotion: 'q' });
+    if (move === null) return 'snapback';
+    moveNo++;
+    conn.send({ type:'move', from: source, to: target, promotion:'q' });
+    refreshStatus();
+  }
+
+  function onSnapEnd(){
+    board.position(game.fen());
+  }
+
+  function refreshStatus(){
+    moveCount.textContent = moveNo;
+    if (game.in_checkmate()){
+      const winner = game.turn() === 'w' ? 'Black' : 'White';
+      turnText.innerHTML = 'Checkmate — <b>' + winner + '</b> wins.';
+    } else if (game.in_draw()){
+      turnText.textContent = 'Drawn game.';
+    } else if (game.in_check()){
+      turnText.innerHTML = (game.turn() === 'w' ? 'White' : 'Black') + ' to move — <b>check.</b>';
+    } else {
+      turnText.innerHTML = (game.turn() === 'w' ? 'White' : 'Black') + ' to move.';
+    }
+  }
+
+  function setupConnectionEvents(){
+    conn.on('open', () => {
+      setConn('Connected — playing live', 'live');
+      resignBtn.classList.remove('hidden');
+      chatCard.classList.remove('hidden');
+      colorText.textContent = myColor === 'w' ? 'White' : 'Black';
+      refreshStatus();
+      document.getElementById('linkArea') && document.getElementById('linkArea').classList.add('hidden');
+    });
+    conn.on('data', (data) => {
+      if (data.type === 'move'){
+        game.move({ from: data.from, to: data.to, promotion: data.promotion || 'q' });
+        moveNo++;
+        board.position(game.fen());
+        refreshStatus();
+      } else if (data.type === 'chat'){
+        addChatLine(data.text, false);
+      } else if (data.type === 'resign'){
+        turnText.innerHTML = 'Your opponent left the table.';
+        setConn('Opponent disconnected', 'dead');
+      }
+    });
+    conn.on('close', () => {
+      setConn('Opponent disconnected', 'dead');
+      turnText.textContent = 'Connection closed.';
+    });
+    conn.on('error', (err) => {
+      console.error(err);
+      setConn('Connection error', 'dead');
+    });
+  }
+
+  function addChatLine(text, isMe){
+    const row = document.createElement('div');
+    row.className = 'msg' + (isMe ? ' me' : '');
+    const who = document.createElement('span');
+    who.className = 'who';
+    who.textContent = isMe ? 'you' : 'them';
+    row.appendChild(who);
+    row.appendChild(document.createTextNode(text));
+    chatLog.appendChild(row);
+    chatLog.scrollTop = chatLog.scrollHeight;
+  }
+
+  document.getElementById('chatSend').addEventListener('click', sendChat);
+  document.getElementById('chatInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') sendChat();
+  });
+  function sendChat(){
+    const input = document.getElementById('chatInput');
+    const text = input.value.trim();
+    if (!text || !conn || !conn.open) return;
+    conn.send({ type:'chat', text });
+    addChatLine(text, true);
+    input.value = '';
+  }
+
+  resignBtn.addEventListener('click', () => {
+    if (conn && conn.open) conn.send({ type:'resign' });
+    location.reload();
+  });
+
+  // ---- Host flow ----
+  document.getElementById('createBtn').addEventListener('click', () => {
+    setConn('Opening a table…', 'pulse');
+    peer = new Peer();
+    peer.on('open', (id) => {
+      const link = location.origin + location.pathname + '?room=' + id;
+      document.getElementById('linkInput').value = link;
+      document.getElementById('linkArea').classList.remove('hidden');
+      document.getElementById('createBtn').classList.add('hidden');
+      setConn('Table open — waiting for opponent…', 'pulse');
+    });
+    peer.on('connection', (c) => {
+      conn = c;
+      myColor = 'w';
+      setupConnectionEvents();
+    });
+    peer.on('error', (err) => {
+      console.error(err);
+      setConn('Could not open table (' + err.type + ')', 'dead');
+    });
+  });
+
+  document.getElementById('copyBtn').addEventListener('click', () => {
+    const input = document.getElementById('linkInput');
+    input.select();
+    navigator.clipboard.writeText(input.value).then(() => {
+      const btn = document.getElementById('copyBtn');
+      const old = btn.textContent;
+      btn.textContent = 'Copied';
+      setTimeout(() => btn.textContent = old, 1200);
+    });
+  });
+
+  // ---- Guest flow ----
+  if (roomId){
+    document.getElementById('hostView').classList.add('hidden');
+    document.getElementById('guestView').classList.remove('hidden');
+    document.getElementById('joinBtn').addEventListener('click', () => {
+      document.getElementById('joinBtn').disabled = true;
+      setConn('Sitting down at the table…', 'pulse');
+      peer = new Peer();
+      peer.on('open', () => {
+        conn = peer.connect(roomId, { reliable:true });
+        myColor = 'b';
+        setupConnectionEvents();
+      });
+      peer.on('error', (err) => {
+        console.error(err);
+        setConn('Could not join (' + err.type + ')', 'dead');
+        document.getElementById('joinBtn').disabled = false;
+      });
+    });
+  }
+
+  refreshStatus();
+  turnText.textContent = 'Waiting for opponent…';
+})();
+</script>
+
+</body>
+</html>
