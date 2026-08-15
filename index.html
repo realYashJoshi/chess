@@ -277,18 +277,30 @@
     <div class="card" id="startCard">
       <h2>Table</h2>
       <div id="hostView">
-        <button class="btn gold" id="createBtn">Open a table</button>
+        <button class="btn gold" id="createBtn">Create invite link</button>
         <div id="linkArea" class="hidden">
-          <p class="game-status" style="margin-top:14px;">Share this with your opponent:</p>
+          <p class="game-status" style="margin-top:14px;">Step 1 — send this link to your opponent:</p>
           <div class="link-row">
             <input type="text" id="linkInput" readonly>
             <button class="btn secondary" id="copyBtn">Copy</button>
+          </div>
+          <p class="game-status" style="margin-top:16px;">Step 2 — paste the reply code they send back:</p>
+          <div class="link-row">
+            <input type="text" id="replyInput" placeholder="Paste reply code here">
+            <button class="btn gold" id="connectBtn" style="width:auto; padding:10px 14px;">Connect</button>
           </div>
         </div>
       </div>
       <div id="guestView" class="hidden">
         <p class="game-status">You've been invited to a table.</p>
-        <button class="btn gold" id="joinBtn">Sit down &amp; play</button>
+        <button class="btn gold" id="joinBtn">Generate reply code</button>
+        <div id="replyArea" class="hidden">
+          <p class="game-status" style="margin-top:14px;">Send this reply code back to whoever invited you:</p>
+          <div class="link-row">
+            <input type="text" id="replyOutput" readonly>
+            <button class="btn secondary" id="copyReplyBtn">Copy</button>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -319,40 +331,34 @@
 </div>
 
 <footer>
-  Connections use a public PeerJS broker only to introduce two browsers — once linked, moves travel peer‑to‑peer and touch no server. Close the tab and the table is gone for good.
+  No signaling company sits in the middle of the handshake — the invite link and reply code carry everything two browsers need to find each other. (A public relay is still used only when a direct link isn't possible, e.g. strict mobile networks.) Once connected, moves travel peer‑to‑peer. Close the tab and the table is gone for good.
 </footer>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/3.6.0/jquery.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/chessboard-js/1.0.0/chessboard-1.0.0.min.js"></script>
-<script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
 
 <script>
 (function(){
   const game = new Chess();
   let board = null;
-  let peer = null;
-  let conn = null;
-  let myColor = null;      // 'w' or 'b'
+  let pc = null;          // RTCPeerConnection
+  let channel = null;     // RTCDataChannel
+  let myColor = null;     // 'w' or 'b'
   let moveNo = 0;
 
-  const params = new URLSearchParams(location.search);
-  const roomId = params.get('room');
-
-  // STUN handles most WiFi-to-WiFi connections. TURN is a relay fallback for
-  // strict mobile-data / carrier-grade-NAT networks where a direct peer link
-  // can't be established. Using Open Relay Project's free public TURN server.
-  const PEER_CONFIG = {
-    config: {
-      iceServers: [
-        { urls: 'stun:stun.relay.metered.ca:80' },
-        { urls: 'turn:global.relay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
-        { urls: 'turn:global.relay.metered.ca:80?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' },
-        { urls: 'turn:global.relay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
-        { urls: 'turns:global.relay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' }
-      ]
-    }
-  };
+  // STUN handles most WiFi-to-WiFi connections directly. TURN is a relay
+  // fallback used only when a direct link can't be established (common on
+  // strict mobile-data / carrier-grade-NAT networks). No third-party
+  // signaling broker is used at all — the offer/answer SDP travels as a
+  // link and a reply code that you exchange yourselves.
+  const ICE_SERVERS = [
+    { urls: 'stun:stun.relay.metered.ca:80' },
+    { urls: 'turn:global.relay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
+    { urls: 'turn:global.relay.metered.ca:80?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' },
+    { urls: 'turn:global.relay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
+    { urls: 'turns:global.relay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' }
+  ];
 
   const connDot = document.getElementById('connDot');
   const connText = document.getElementById('connText');
@@ -363,13 +369,37 @@
   const chatCard = document.getElementById('chatCard');
   const chatLog = document.getElementById('chatLog');
 
-  function setDot(state){
-    connDot.className = 'dot ' + state;
+  function setDot(state){ connDot.className = 'dot ' + state; }
+  function setConn(text, state){ connText.textContent = text; setDot(state); }
+
+  // ---- base64url helpers for packing SDP JSON into a URL / text code ----
+  function encodeCode(obj){
+    const json = JSON.stringify(obj);
+    const b64 = btoa(unescape(encodeURIComponent(json)));
+    return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  function decodeCode(code){
+    let b64 = code.trim().replace(/-/g, '+').replace(/_/g, '/');
+    while (b64.length % 4) b64 += '=';
+    const json = decodeURIComponent(escape(atob(b64)));
+    return JSON.parse(json);
   }
 
-  function setConn(text, state){
-    connText.textContent = text;
-    setDot(state);
+  // Wait for ICE gathering to finish (or time out) so the SDP we hand off
+  // already contains every usable candidate — no separate signaling channel
+  // is needed to trickle candidates in afterwards.
+  function waitForIceGathering(pc){
+    return new Promise((resolve) => {
+      if (pc.iceGatheringState === 'complete') return resolve();
+      const timeout = setTimeout(() => resolve(), 8000);
+      pc.addEventListener('icegatheringstatechange', function check(){
+        if (pc.iceGatheringState === 'complete'){
+          clearTimeout(timeout);
+          pc.removeEventListener('icegatheringstatechange', check);
+          resolve();
+        }
+      });
+    });
   }
 
   board = Chessboard('board', {
@@ -381,7 +411,7 @@
 
   function onDragStart(source, piece){
     if (game.game_over()) return false;
-    if (!conn || !conn.open) return false;
+    if (!channel || channel.readyState !== 'open') return false;
     if (!myColor) return false;
     if (game.turn() !== myColor) return false;
     if ((myColor === 'w' && piece.search(/^b/) !== -1) ||
@@ -393,13 +423,11 @@
     const move = game.move({ from: source, to: target, promotion: 'q' });
     if (move === null) return 'snapback';
     moveNo++;
-    conn.send({ type:'move', from: source, to: target, promotion:'q' });
+    sendMsg({ type:'move', from: source, to: target, promotion:'q' });
     refreshStatus();
   }
 
-  function onSnapEnd(){
-    board.position(game.fen());
-  }
+  function onSnapEnd(){ board.position(game.fen()); }
 
   function refreshStatus(){
     moveCount.textContent = moveNo;
@@ -415,36 +443,66 @@
     }
   }
 
-  function setupConnectionEvents(){
-    conn.on('open', () => {
+  function sendMsg(obj){
+    if (channel && channel.readyState === 'open') channel.send(JSON.stringify(obj));
+  }
+
+  function handleMsg(obj){
+    if (obj.type === 'move'){
+      game.move({ from: obj.from, to: obj.to, promotion: obj.promotion || 'q' });
+      moveNo++;
+      board.position(game.fen());
+      refreshStatus();
+    } else if (obj.type === 'chat'){
+      addChatLine(obj.text, false);
+    } else if (obj.type === 'resign'){
+      turnText.innerHTML = 'Your opponent left the table.';
+      setConn('Opponent disconnected', 'dead');
+    }
+  }
+
+  function wireDataChannel(){
+    let connectTimedOut = false;
+    const timeoutId = setTimeout(() => {
+      if (channel && channel.readyState === 'open') return;
+      connectTimedOut = true;
+      setConn('Could not link up', 'dead');
+      turnText.innerHTML = 'The connection never opened. This usually means the network on one side (often mobile data) is blocking it even through the relay. See the note below for other things to try.';
+    }, 20000);
+
+    channel.onopen = () => {
+      if (connectTimedOut) return;
+      clearTimeout(timeoutId);
       setConn('Connected — playing live', 'live');
       resignBtn.classList.remove('hidden');
       chatCard.classList.remove('hidden');
       colorText.textContent = myColor === 'w' ? 'White' : 'Black';
       refreshStatus();
       document.getElementById('linkArea') && document.getElementById('linkArea').classList.add('hidden');
-    });
-    conn.on('data', (data) => {
-      if (data.type === 'move'){
-        game.move({ from: data.from, to: data.to, promotion: data.promotion || 'q' });
-        moveNo++;
-        board.position(game.fen());
-        refreshStatus();
-      } else if (data.type === 'chat'){
-        addChatLine(data.text, false);
-      } else if (data.type === 'resign'){
-        turnText.innerHTML = 'Your opponent left the table.';
-        setConn('Opponent disconnected', 'dead');
-      }
-    });
-    conn.on('close', () => {
+      document.getElementById('replyArea') && document.getElementById('replyArea').classList.add('hidden');
+    };
+    channel.onmessage = (e) => {
+      try { handleMsg(JSON.parse(e.data)); } catch(err){ console.error('bad message', err); }
+    };
+    channel.onclose = () => {
+      clearTimeout(timeoutId);
       setConn('Opponent disconnected', 'dead');
       turnText.textContent = 'Connection closed.';
-    });
-    conn.on('error', (err) => {
+    };
+    channel.onerror = (err) => {
+      clearTimeout(timeoutId);
       console.error(err);
-      setConn('Connection error', 'dead');
-    });
+    };
+
+    // Diagnostic: log the underlying WebRTC ICE state to the console
+    // (F12 → Console) so connection problems are visible instead of silent.
+    pc.oniceconnectionstatechange = () => {
+      console.log('ICE state:', pc.iceConnectionState);
+      if (pc.iceConnectionState === 'failed'){
+        setConn('Connection failed', 'dead');
+        turnText.textContent = 'The devices could not reach each other, even through the relay.';
+      }
+    };
   }
 
   function addChatLine(text, isMe){
@@ -466,37 +524,37 @@
   function sendChat(){
     const input = document.getElementById('chatInput');
     const text = input.value.trim();
-    if (!text || !conn || !conn.open) return;
-    conn.send({ type:'chat', text });
+    if (!text || !channel || channel.readyState !== 'open') return;
+    sendMsg({ type:'chat', text });
     addChatLine(text, true);
     input.value = '';
   }
 
   resignBtn.addEventListener('click', () => {
-    if (conn && conn.open) conn.send({ type:'resign' });
+    sendMsg({ type:'resign' });
     location.reload();
   });
 
-  // ---- Host flow ----
-  document.getElementById('createBtn').addEventListener('click', () => {
-    setConn('Opening a table…', 'pulse');
-    peer = new Peer(PEER_CONFIG);
-    peer.on('open', (id) => {
-      const link = location.origin + location.pathname + '?room=' + id;
-      document.getElementById('linkInput').value = link;
-      document.getElementById('linkArea').classList.remove('hidden');
-      document.getElementById('createBtn').classList.add('hidden');
-      setConn('Table open — waiting for opponent…', 'pulse');
-    });
-    peer.on('connection', (c) => {
-      conn = c;
-      myColor = 'w';
-      setupConnectionEvents();
-    });
-    peer.on('error', (err) => {
-      console.error(err);
-      setConn('Could not open table (' + err.type + ')', 'dead');
-    });
+  // ---- Host flow: create offer, put it in a shareable link ----
+  document.getElementById('createBtn').addEventListener('click', async () => {
+    setConn('Preparing invite…', 'pulse');
+    document.getElementById('createBtn').disabled = true;
+
+    pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+    channel = pc.createDataChannel('chess');
+    myColor = 'w';
+    wireDataChannel();
+
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    await waitForIceGathering(pc);
+
+    const code = encodeCode({ sdp: pc.localDescription.sdp, type: pc.localDescription.type });
+    const link = location.origin + location.pathname + '#i=' + code;
+    document.getElementById('linkInput').value = link;
+    document.getElementById('linkArea').classList.remove('hidden');
+    document.getElementById('createBtn').classList.add('hidden');
+    setConn('Invite ready — waiting for reply code…', 'pulse');
   });
 
   document.getElementById('copyBtn').addEventListener('click', () => {
@@ -510,26 +568,67 @@
     });
   });
 
-  // ---- Guest flow ----
-  if (roomId){
+  document.getElementById('connectBtn').addEventListener('click', async () => {
+    const raw = document.getElementById('replyInput').value;
+    if (!raw.trim()) return;
+    try {
+      const answer = decodeCode(raw);
+      await pc.setRemoteDescription(new RTCSessionDescription(answer));
+      setConn('Answer received — connecting…', 'pulse');
+    } catch(err){
+      console.error(err);
+      setConn('That reply code didn\'t look right', 'dead');
+    }
+  });
+
+  // ---- Guest flow: read offer from the link, generate an answer code ----
+  const hashParams = new URLSearchParams(location.hash.replace(/^#/, ''));
+  const inviteCode = hashParams.get('i');
+
+  if (inviteCode){
     document.getElementById('hostView').classList.add('hidden');
     document.getElementById('guestView').classList.remove('hidden');
-    document.getElementById('joinBtn').addEventListener('click', () => {
+
+    document.getElementById('joinBtn').addEventListener('click', async () => {
       document.getElementById('joinBtn').disabled = true;
-      setConn('Sitting down at the table…', 'pulse');
-      peer = new Peer(PEER_CONFIG);
-      peer.on('open', () => {
-        conn = peer.connect(roomId, { reliable:true });
+      setConn('Generating reply…', 'pulse');
+      try {
+        const offer = decodeCode(inviteCode);
+
+        pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
         myColor = 'b';
-        setupConnectionEvents();
-      });
-      peer.on('error', (err) => {
+        pc.ondatachannel = (event) => {
+          channel = event.channel;
+          wireDataChannel();
+        };
+
+        await pc.setRemoteDescription(new RTCSessionDescription(offer));
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        await waitForIceGathering(pc);
+
+        const code = encodeCode({ sdp: pc.localDescription.sdp, type: pc.localDescription.type });
+        document.getElementById('replyOutput').value = code;
+        document.getElementById('replyArea').classList.remove('hidden');
+        setConn('Reply ready — send it back and wait…', 'pulse');
+      } catch(err){
         console.error(err);
-        setConn('Could not join (' + err.type + ')', 'dead');
+        setConn('Could not read that invite link', 'dead');
         document.getElementById('joinBtn').disabled = false;
-      });
+      }
     });
   }
+
+  document.getElementById('copyReplyBtn').addEventListener('click', () => {
+    const input = document.getElementById('replyOutput');
+    input.select();
+    navigator.clipboard.writeText(input.value).then(() => {
+      const btn = document.getElementById('copyReplyBtn');
+      const old = btn.textContent;
+      btn.textContent = 'Copied';
+      setTimeout(() => btn.textContent = old, 1200);
+    });
+  });
 
   refreshStatus();
   turnText.textContent = 'Waiting for opponent…';
